@@ -94,14 +94,24 @@ def positions():
     return out
 
 
+CLOSES_CACHE = Path(os.environ.get(
+    "CLOSES_CACHE",
+    str(Path(__file__).resolve().parent.parent / "work" / "closes-cache.json")))
+
+
 def daily_closes(symbol):
     url = ("https://query1.finance.yahoo.com/v8/finance/chart/"
            f"{symbol}?range=3mo&interval=1d")
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=25) as resp:
-        result = json.loads(resp.read().decode())["chart"]["result"][0]
-    closes = [c for c in result["indicators"]["quote"][0]["close"] if c]
-    return closes
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            result = json.loads(resp.read().decode())["chart"]["result"][0]
+        return [c for c in result["indicators"]["quote"][0]["close"] if c]
+    except Exception:
+        # Egress from the service may not reach Yahoo; fall back to the
+        # closes cache refreshed from the agent shell (work/refresh-closes.py).
+        cache = json.loads(CLOSES_CACHE.read_text())
+        return cache["closes"][symbol]
 
 
 def choose_basket():
