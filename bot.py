@@ -75,7 +75,8 @@ def api(path, payload=None):
     req = urllib.request.Request(
         API + path, data=data, method="POST" if data else "GET",
         headers={"Authorization": "Bearer " + KEY,
-                 "Content-Type": "application/json"})
+                 "Content-Type": "application/json",
+                 "User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(req, timeout=30) as resp:
         return json.loads(resp.read().decode())
 
