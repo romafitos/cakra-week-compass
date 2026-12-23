@@ -164,6 +164,34 @@ class Bot:
             print(f"order {tag} {side} {symbol} qty={abs(qty):.6f} "
                   f"status={order.get('status')} "
                   f"filled={order.get('filled_qty')}", flush=True)
+            # Fills are async: an accepted order with filled_qty=0 is
+            # NOT a partial fill.  Poll it to a terminal state before
+            # anyone retries the remainder, or retries duplicate it.
+            oid = order.get("id") or order.get("order_id")
+            status = str(order.get("status") or "").lower()
+            deadline = time.time() + 15
+            while (oid and filled is not None and filled < abs(qty) * 0.999
+                   and status not in ("filled", "cancelled", "canceled",
+                                      "rejected", "expired")
+                   and time.time() < deadline):
+                time.sleep(2)
+                try:
+                    got = api(f"/v1/orders/{oid}")
+                    order = got.get("order", got)
+                    status = str(order.get("status") or "").lower()
+                    if order.get("filled_qty") is not None:
+                        filled = float(order["filled_qty"])
+                except Exception:
+                    break
+            if filled is not None and filled < abs(qty) * 0.999 and \
+                    status not in ("cancelled", "canceled", "rejected",
+                                   "expired", "partially_filled"):
+                # Still working: count the slice as pending-filled so
+                # no duplicate order is placed for the same slice.
+                print(f"order {tag} still {status or 'open'} "
+                      f"filled={filled}, counting slice as pending",
+                      flush=True)
+                filled = abs(qty)
         except Exception as exc:
             print(f"order {tag} {side} {symbol} FAILED {exc}", flush=True)
         self.save()
@@ -336,10 +364,14 @@ class Bot:
         if last and time.time() - last < TOPUP_GAP:
             return
         ratio = self.gross_ratio(held, eq)
-        if ratio is None or ratio >= 0.90 * GROSS:
+        basket = self.state.get("basket") or []
+        missing = [s for s in basket if s not in held]
+        if ratio is None:
             return
-        print(f"top-up: filled gross {ratio:.3f} < "
-              f"{0.90 * GROSS:.3f} target floor", flush=True)
+        if 0.90 * GROSS <= ratio <= 1.10 * GROSS and not missing:
+            return
+        print(f"rebalance: filled gross {ratio:.3f} vs target "
+              f"{GROSS:.3f}, missing={missing}", flush=True)
         self.state["last_topup"] = time.time()
         self.save()
         self.enter_basket(today)
